@@ -50,16 +50,55 @@ document.getElementById('cTruck').innerText=counts.truck+counts.bus;
 document.getElementById('cPerson').innerText=counts.person;
 document.getElementById('cTotal').innerText=counts.car+counts.motorcycle+counts.truck+counts.bus+counts.person;
 }
-async function startCam(){
-if(running){running=false;document.getElementById('start').innerText='START CAMERA';return;}
-document.getElementById('status').innerText='LOADING MODEL... Hintay 10 sec';
-if(!model) model=await cocoSsd.load();
-let stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}});
-video.srcObject=stream; await video.play();
-canvas.width=video.videoWidth; canvas.height=video.videoHeight;
-running=true; document.getElementById('start').innerText='STOP';
-document.getElementById('status').innerText='READY - Nagde-detect na!';
-detect();
+// MALINAW NA CAMERA - HD + AUTO FOCUS
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: "environment", // likod na camera, hindi selfie
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        focusMode: "continuous",
+        exposureMode: "continuous",
+        whiteBalanceMode: "continuous"
+      },
+      audio: false
+    });
+
+    const video = document.getElementById('video');
+    video.srcObject = stream;
+    video.play();
+
+    // Pilitin mag-focus lagi
+    const track = stream.getVideoTracks()[0];
+    const capabilities = track.getCapabilities();
+    
+    if (capabilities.focusMode) {
+      await track.applyConstraints({
+        advanced: [{ focusMode: "continuous" }]
+      });
+    }
+
+    // Pag tinap mo yung screen, magfo-focus dun
+    video.addEventListener('click', async (e) => {
+      try {
+        await track.applyConstraints({
+          advanced: [{ focusMode: "manual", focusDistance: 5 }]
+        });
+        setTimeout(async () => {
+          await track.applyConstraints({
+            advanced: [{ focusMode: "continuous" }]
+          });
+        }, 1000);
+      } catch(err) {}
+    });
+
+  } catch(err) {
+    alert("Ayaw magbukas ng camera. Payagan mo muna sa Chrome.");
+    console.log(err);
+  }
+}
+startCamera();
 }
 async function detect(){
 if(!running) return;
