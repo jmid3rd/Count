@@ -42,10 +42,15 @@
 </div>
 <script>
 let video=document.getElementById('video'), canvas=document.getElementById('canvas'), ctx=canvas.getContext('2d'), model=null, running=false;
-let counts={car:0,motorcycle:0,truck:0,bus:0,person:0}, countedIds=new Set();
+let counts={car:0,motorcycle:0,truck:0,bus:0,person:0};
+let tracked = {}; // dito natin tatandaan bawat kotse
 let lastPos={};
 
-function resetCount(){counts={car:0,motorcycle:0,truck:0,bus:0,person:0};countedIds.clear();updateUI();}
+function resetCount(){
+  counts={car:0,motorcycle:0,truck:0,bus:0,person:0};
+  tracked={};
+  updateUI();
+}
 function updateUI(){
   document.getElementById('cCar').innerText=counts.car;
   document.getElementById('cMoto').innerText=counts.motorcycle;
@@ -54,37 +59,24 @@ function updateUI(){
   document.getElementById('cTotal').innerText=counts.car+counts.motorcycle+counts.truck+counts.bus+counts.person;
 }
 
-// ITO NA YUNG TAMA - isang function lang
 async function startCam(){
   document.getElementById('status').innerText="LOADING AI... WAIT LANG...";
   try{
-    // 1. Buksan camera - HD + Likod na camera
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: {
-        facingMode: "environment",
-        width: { ideal: 1920 },
-        height: { ideal: 1080 }
-      },
+      video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false
     });
     video.srcObject = stream;
     await video.play();
-
-    // Ayusin canvas size para hindi malabo
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-
-    // 2. I-load yung AI model - ITO YUNG NAWAWALA SAYO
-    if(!model){
-      model = await cocoSsd.load();
-    }
-    document.getElementById('status').innerText="RUNNING - Tutok mo sa kalsada!";
+    if(!model){ model = await cocoSsd.load(); }
+    document.getElementById('status').innerText="RUNNING - Hintayin tumawid sa yellow line!";
     running = true;
     detect();
   }catch(err){
-    alert("Ayaw magbukas ng camera. Payagan mo muna sa Chrome.");
-    console.log(err);
-    document.getElementById('status').innerText="ERROR - Payagan mo camera";
+    alert("Payagan mo camera sa Chrome.");
+    document.getElementById('status').innerText="ERROR";
   }
 }
 
@@ -96,15 +88,26 @@ async function detect(){
   ctx.strokeStyle='#FFD700'; ctx.setLineDash([15,10]); ctx.lineWidth=4;
   ctx.beginPath(); ctx.moveTo(0,lineY); ctx.lineTo(canvas.width,lineY); ctx.stroke();
   ctx.setLineDash([]);
+
   preds.forEach(p=>{
     if(p.score<0.5) return;
     let [x,y,w,h]=p.bbox;
     let cx=x+w/2, cy=y+h/2;
     ctx.strokeStyle='#00FF00'; ctx.lineWidth=3; ctx.strokeRect(x,y,w,h);
     ctx.fillStyle='#00FF00'; ctx.font='bold 20px Arial';
+
+    // BILANG - BAGONG LOGIC
+    // Bawat kotse, bibigyan natin ng ID base sa pwesto niya (kaliwa/kanan)
+    let lane = Math.round(cx / 150); // 150px per lane
+    let key = p.class + "_" + lane;
+
+    if(!tracked[key]){
+      tracked[key] = { lastY: cy, counted: false, lastCountTime: 0 };
+    }
+
+    let t = tracked[key];
     let dist=parseFloat(document.getElementById('dist').value)||10;
     let speed=0;
-    let key=p.class+'_'+Math.round(cx/50);
     if(lastPos[key]){
       let dx=Math.abs(cx-lastPos[key].x);
       let dt=(Date.now()-lastPos[key].t)/1000;
@@ -112,13 +115,32 @@ async function detect(){
     }
     lastPos[key]={x:cx,t:Date.now()};
     ctx.fillText(p.class.toUpperCase()+' '+speed+' kph',x,y-8);
-    if(cy>lineY-10 && cy<lineY+20){
-      let id=key+'_'+Math.round(Date.now()/2000);
-      if(!countedIds.has(id) && counts[p.class]!==undefined){
-        countedIds.add(id); counts[p.class]++; updateUI();
+
+    // DITO NA YUNG BILANG:
+    // Kung dati nasa TAAS ng linya, ngayon nasa BABA na = TUMAWID NA!
+    if(!t.counted && t.lastY < lineY && cy >= lineY){
+      if(counts[p.class]!==undefined){
+        counts[p.class]++;
+        updateUI();
+        t.counted = true;
+        t.lastCountTime = Date.now();
+        // Mag-flash yung linya para alam mo na nabilang
+        document.getElementById('status').innerText = "BINILANG! " + p.class.toUpperCase() + " = " + counts[p.class];
+        setTimeout(()=>{ document.getElementById('status').innerText="RUNNING - Hintayin tumawid sa yellow line!"; }, 1000);
       }
     }
+
+    // Pag umalis na yung kotse sa baba, reset para pwede ulit mabilang yung susunod
+    if(cy < lineY - 100 || cy > lineY + 200){
+      t.counted = false;
+    }
+    // Pag matagal nang wala, burahin
+    if(Date.now() - t.lastCountTime > 5000 && t.counted){
+      // wag muna burahin agad
+    }
+    t.lastY = cy;
   });
+
   requestAnimationFrame(detect);
 }
 </script>
