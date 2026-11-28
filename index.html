@@ -7,17 +7,20 @@
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.2/dist/coco-ssd.min.js"></script>
 <style>
   body{margin:0;background:#000;color:#fff;font-family:Arial;overflow:hidden}
-  #wrap{position:relative;width:100vw;height:100vh}
-  video,canvas{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+  #wrap{position:relative;width:100vw;height:100vh;background:#000}
+  /* DITO YUNG AYOS - WAG NA I-ZOOM */
+  video{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;background:#000;filter:brightness(1.35) contrast(1.15) saturate(1.1);}
+  canvas{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain}
   #top{position:absolute;top:0;left:0;right:0;background:rgba(0,0,0,.8);padding:8px;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;z-index:10}
   .box{background:#222;border-radius:10px;padding:8px 10px;text-align:center;min-width:70px}
   .box b{font-size:20px;display:block}
   .box span{font-size:11px;opacity:.8}
-  #controls{position:absolute;bottom:10px;left:0;right:0;display:flex;gap:8px;justify-content:center;z-index:10;flex-wrap:wrap}
-  button{padding:12px 18px;border:none;border-radius:20px;font-weight:bold;font-size:15px}
+  #controls{position:absolute;bottom:10px;left:0;right:0;display:flex;gap:6px;justify-content:center;z-index:10;flex-wrap:wrap}
+  button{padding:12px 14px;border:none;border-radius:20px;font-weight:bold;font-size:14px}
   #start{background:#ffcc00}
+  #flash{background:#fff;color:#000}
   #reset{background:#444;color:#fff}
-  input{padding:10px;width:70px;border-radius:10px;border:none;text-align:center;font-size:16px}
+  input{padding:10px;width:60px;border-radius:10px;border:none;text-align:center;font-size:16px}
   #status{position:absolute;top:85px;left:50%;transform:translateX(-50%);background:#ffcc00;color:#000;padding:5px 12px;border-radius:20px;font-size:13px;font-weight:bold;z-index:10;white-space:nowrap}
 </style>
 </head>
@@ -25,7 +28,7 @@
 <div id="wrap">
   <video id="video" autoplay playsinline muted></video>
   <canvas id="canvas"></canvas>
-  <div id="status">READY - Pindutin START CAMERA</div>
+  <div id="status">READY - Pindutin START 1 BESES LANG</div>
   <div id="top">
     <div class="box"><b id="cCar">0</b><span>🚗 KOTSE</span></div>
     <div class="box"><b id="cMoto">0</b><span>🏍️ MOTOR</span></div>
@@ -35,22 +38,19 @@
   </div>
   <div id="controls">
     <input id="dist" type="number" value="10" />
-    <span style="align-self:center">meters</span>
+    <span style="align-self:center">m</span>
     <button id="start" onclick="startCam()">START CAMERA</button>
-    <button id="reset" onclick="resetCount()">RESET BILANG</button>
+    <button id="flash" onclick="toggleFlash()">🔦 FLASH</button>
+    <button id="reset" onclick="resetCount()">RESET</button>
   </div>
 </div>
 <script>
 let video=document.getElementById('video'), canvas=document.getElementById('canvas'), ctx=canvas.getContext('2d'), model=null, running=false;
 let counts={car:0,motorcycle:0,truck:0,bus:0,person:0};
-let tracked = {}; // dito natin tatandaan bawat kotse
-let lastPos={};
+let tracked={}, lastPos={}, isStarting=false;
+let currentTrack=null, flashOn=false;
 
-function resetCount(){
-  counts={car:0,motorcycle:0,truck:0,bus:0,person:0};
-  tracked={};
-  updateUI();
-}
+function resetCount(){ counts={car:0,motorcycle:0,truck:0,bus:0,person:0}; tracked={}; updateUI(); }
 function updateUI(){
   document.getElementById('cCar').innerText=counts.car;
   document.getElementById('cMoto').innerText=counts.motorcycle;
@@ -59,24 +59,65 @@ function updateUI(){
   document.getElementById('cTotal').innerText=counts.car+counts.motorcycle+counts.truck+counts.bus+counts.person;
 }
 
-async function startCam(){
-  document.getElementById('status').innerText="LOADING AI... WAIT LANG...";
+// FLASH BUTTON - PARA MALIWANAG KAHIT GABI
+async function toggleFlash(){
+  if(!currentTrack){ alert("Start mo muna camera"); return; }
   try{
+    flashOn = !flashOn;
+    await currentTrack.applyConstraints({ advanced: [{ torch: flashOn }] });
+    document.getElementById('flash').innerText = flashOn ? "🔦 FLASH ON" : "🔦 FLASH";
+    document.getElementById('flash').style.background = flashOn ? "#00cc00" : "#fff";
+  }catch(e){ alert("Walang flash yung phone mo sa browser. Gamitin mo na lang yung flashlight ng ibang phone."); }
+}
+
+async function startCam(){
+  if(isStarting) return;
+  if(running){ alert("Naka-ON na!"); return; }
+  isStarting=true;
+  let btn=document.getElementById('start');
+  btn.innerText="LOADING... WAG PINDUTIN"; btn.style.background="#888"; btn.disabled=true;
+  document.getElementById('status').innerText="LOADING AI... WAIT 10 SEC...";
+  try{
+    // MALINAW NA SETTING - PARA GAYA SA NORMAL CAMERA
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } },
+      video: {
+        facingMode: "environment",
+        width: { ideal: 1920 },
+        height: { ideal: 1080 },
+        frameRate: { ideal: 30 },
+        // ITO YUNG PINA-PILIT MAG-FOCUS AT MAGLIWANAG
+        advanced: [
+          { focusMode: "continuous" },
+          { exposureMode: "continuous" },
+          { whiteBalanceMode: "continuous" }
+        ]
+      },
       audio: false
     });
-    video.srcObject = stream;
+    video.srcObject=stream;
     await video.play();
+    currentTrack = stream.getVideoTracks()[0];
+    // AYUSIN CANVAS PARA HINDI MAG-ZOOM
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
+
+    // Pilitin mag-focus
+    try{
+      let caps = currentTrack.getCapabilities();
+      if(caps.focusMode && caps.focusMode.includes("continuous")){
+        await currentTrack.applyConstraints({ advanced: [{ focusMode: "continuous" }] });
+      }
+    }catch(e){}
+
     if(!model){ model = await cocoSsd.load(); }
-    document.getElementById('status').innerText="RUNNING - Hintayin tumawid sa yellow line!";
-    running = true;
+    document.getElementById('status').innerText="RUNNING - Pindutin FLASH kung madilim!";
+    running=true;
+    btn.innerText="✅ NAKA-ON NA"; btn.style.background="#00cc00"; btn.disabled=true;
+    isStarting=false;
     detect();
   }catch(err){
-    alert("Payagan mo camera sa Chrome.");
-    document.getElementById('status').innerText="ERROR";
+    alert("Error: "+err.message);
+    btn.innerText="START CAMERA"; btn.style.background="#ffcc00"; btn.disabled=false; isStarting=false;
   }
 }
 
@@ -88,59 +129,26 @@ async function detect(){
   ctx.strokeStyle='#FFD700'; ctx.setLineDash([15,10]); ctx.lineWidth=4;
   ctx.beginPath(); ctx.moveTo(0,lineY); ctx.lineTo(canvas.width,lineY); ctx.stroke();
   ctx.setLineDash([]);
-
   preds.forEach(p=>{
     if(p.score<0.5) return;
     let [x,y,w,h]=p.bbox;
     let cx=x+w/2, cy=y+h/2;
     ctx.strokeStyle='#00FF00'; ctx.lineWidth=3; ctx.strokeRect(x,y,w,h);
     ctx.fillStyle='#00FF00'; ctx.font='bold 20px Arial';
-
-    // BILANG - BAGONG LOGIC
-    // Bawat kotse, bibigyan natin ng ID base sa pwesto niya (kaliwa/kanan)
-    let lane = Math.round(cx / 150); // 150px per lane
-    let key = p.class + "_" + lane;
-
-    if(!tracked[key]){
-      tracked[key] = { lastY: cy, counted: false, lastCountTime: 0 };
-    }
-
-    let t = tracked[key];
+    let lane=Math.round(cx/150); let key=p.class+"_"+lane;
+    if(!tracked[key]){ tracked[key]={lastY:cy,counted:false}; }
+    let t=tracked[key];
     let dist=parseFloat(document.getElementById('dist').value)||10;
     let speed=0;
-    if(lastPos[key]){
-      let dx=Math.abs(cx-lastPos[key].x);
-      let dt=(Date.now()-lastPos[key].t)/1000;
-      if(dt>0) speed=Math.round((dx/canvas.width*dist)/dt*3.6);
-    }
+    if(lastPos[key]){ let dx=Math.abs(cx-lastPos[key].x); let dt=(Date.now()-lastPos[key].t)/1000; if(dt>0) speed=Math.round((dx/canvas.width*dist)/dt*3.6); }
     lastPos[key]={x:cx,t:Date.now()};
     ctx.fillText(p.class.toUpperCase()+' '+speed+' kph',x,y-8);
-
-    // DITO NA YUNG BILANG:
-    // Kung dati nasa TAAS ng linya, ngayon nasa BABA na = TUMAWID NA!
     if(!t.counted && t.lastY < lineY && cy >= lineY){
-      if(counts[p.class]!==undefined){
-        counts[p.class]++;
-        updateUI();
-        t.counted = true;
-        t.lastCountTime = Date.now();
-        // Mag-flash yung linya para alam mo na nabilang
-        document.getElementById('status').innerText = "BINILANG! " + p.class.toUpperCase() + " = " + counts[p.class];
-        setTimeout(()=>{ document.getElementById('status').innerText="RUNNING - Hintayin tumawid sa yellow line!"; }, 1000);
-      }
+      if(counts[p.class]!==undefined){ counts[p.class]++; updateUI(); t.counted=true; document.getElementById('status').innerText="BINILANG! "+p.class.toUpperCase(); setTimeout(()=>{document.getElementById('status').innerText="RUNNING - Pindutin FLASH kung madilim!";},1000); }
     }
-
-    // Pag umalis na yung kotse sa baba, reset para pwede ulit mabilang yung susunod
-    if(cy < lineY - 100 || cy > lineY + 200){
-      t.counted = false;
-    }
-    // Pag matagal nang wala, burahin
-    if(Date.now() - t.lastCountTime > 5000 && t.counted){
-      // wag muna burahin agad
-    }
-    t.lastY = cy;
+    if(cy < lineY-100 || cy > lineY+200){ t.counted=false; }
+    t.lastY=cy;
   });
-
   requestAnimationFrame(detect);
 }
 </script>
